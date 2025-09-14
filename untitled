@@ -1,0 +1,148 @@
+-- MARU template v2
+-- Tác giả: mẫu tham khảo (edit theo game của bạn)
+-- LƯU Ý: Thay các placeholder (MARKED) bằng giá trị thực của game bạn.
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local LocalPlayer = Players.LocalPlayer
+local Character = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
+local HumanoidRootPart = Character:WaitForChild("HumanoidRootPart")
+
+-- ==== CẤU HÌNH ==== --
+local CONFIG = {
+    TARGET_NPC_NAME = "MaruBoss",         -- tên NPC mục tiêu (thay vào)
+    AUTO_FARM = true,                     -- bật/tắt auto farm
+    AUTO_COLLECT = true,                  -- auto nhặt item
+    REACH = 30,                           -- khoảng cách "tới gần" NPC (studs)
+    ATTACK_INTERVAL = 0.12,               -- delay giữa các lần tấn công
+    TELEPORT_WHEN_FAR = true,             -- dịch chuyển tới NPC nếu quá xa
+    TELEPORT_OFFSET = Vector3.new(0,3,0), -- offset khi teleport tới NPC
+    -- placeholder cho RemoteEvent/Function (thay tên thực tế của game)
+    REMOTE_ATTACK_NAME = "AttackEvent",
+    REMOTE_COLLECT_NAME = "CollectEvent",
+}
+
+-- ==== TÌM NPC HỢP LỆ ==== --
+local function findNearestNPC()
+    local nearest = nil
+    local nearestDist = math.huge
+    for _, model in pairs(workspace:GetDescendants()) do
+        if model:IsA("Model") and model.Name == CONFIG.TARGET_NPC_NAME then
+            local hrp = model:FindFirstChild("HumanoidRootPart") or model:FindFirstChildWhichIsA("BasePart")
+            if hrp then
+                local dist = (hrp.Position - HumanoidRootPart.Position).Magnitude
+                if dist < nearestDist then
+                    nearest = model
+                    nearestDist = dist
+                end
+            end
+        end
+    end
+    return nearest, nearestDist
+end
+
+-- ==== REMOTES (placeholder) ==== --
+local function getRemoteByName(name)
+    local obj = ReplicatedStorage:FindFirstChild(name) or game:GetService("Workspace"):FindFirstChild(name)
+    return obj
+end
+
+local attackRemote = getRemoteByName(CONFIG.REMOTE_ATTACK_NAME)
+local collectRemote = getRemoteByName(CONFIG.REMOTE_COLLECT_NAME)
+
+-- ==== HÀM TELEPORT NGẮN ==== --
+local function safeTeleportTo(targetPart)
+    if not targetPart then return end
+    -- di chuyển nhân vật gần NPC (client-side). Một số game chống việc này.
+    pcall(function()
+        Character:SetPrimaryPartCFrame(CFrame.new(targetPart.Position + CONFIG.TELEPORT_OFFSET))
+    end)
+end
+
+-- ==== HÀM TẤN CÔNG ==== --
+local function performAttack(npc)
+    -- Mẫu: gọi remote server để tấn công (nhiều game khác nhau)
+    if attackRemote and attackRemote.FireServer then
+        pcall(function()
+            -- payload là ví dụ; thay bằng tham số server game yêu cầu
+            attackRemote:FireServer(npc)
+        end)
+    else
+        -- fallback: mô phỏng chạm (client-side) — không hiệu quả nếu server kiểm tra
+        if npc.PrimaryPart then
+            pcall(function()
+                Character:SetPrimaryPartCFrame(CFrame.new(npc.PrimaryPart.Position + Vector3.new(0,3,0)))
+            end)
+        end
+    end
+end
+
+-- ==== HÀM NHẶT ITEM ==== --
+local function performCollect()
+    if collectRemote and collectRemote.FireServer then
+        pcall(function() collectRemote:FireServer() end)
+    else
+        -- nếu game drop item trong world, có thể loop check pickable items...
+        for _, item in pairs(workspace:GetChildren()) do
+            if item:IsA("BasePart") and (item.Position - HumanoidRootPart.Position).Magnitude < 10 then
+                pcall(function() item.CFrame = HumanoidRootPart.CFrame end)
+            end
+        end
+    end
+end
+
+-- ==== VÒNG LẶP CHÍNH ==== --
+local running = true
+spawn(function()
+    while running do
+        if CONFIG.AUTO_FARM then
+            local npc, dist = findNearestNPC()
+            if npc then
+                local npcPart = npc:FindFirstChild("HumanoidRootPart") or npc:FindFirstChildWhichIsA("BasePart")
+                if npcPart then
+                    if CONFIG.TELEPORT_WHEN_FAR and dist > CONFIG.REACH then
+                        safeTeleportTo(npcPart)
+                        wait(0.15)
+                    end
+                    -- tấn công liên tục
+                    performAttack(npc)
+                    wait(CONFIG.ATTACK_INTERVAL)
+                else
+                    wait(0.5)
+                end
+            else
+                wait(1) -- không tìm thấy NPC
+            end
+        else
+            wait(1)
+        end
+
+        if CONFIG.AUTO_COLLECT then
+            performCollect()
+        end
+
+        RunService.Heartbeat:Wait()
+    end
+end)
+
+-- ==== GIAO DIỆN NHỎ (tắt/mở nhanh) ==== --
+-- Bạn có thể bind phím để toggle
+local UserInputService = game:GetService("UserInputService")
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if gameProcessed then return end
+    if input.KeyCode == Enum.KeyCode.F then
+        CONFIG.AUTO_FARM = not CONFIG.AUTO_FARM
+        print("MARU :: AUTO_FARM =", CONFIG.AUTO_FARM)
+    elseif input.KeyCode == Enum.KeyCode.G then
+        CONFIG.AUTO_COLLECT = not CONFIG.AUTO_COLLECT
+        print("MARU :: AUTO_COLLECT =", CONFIG.AUTO_COLLECT)
+    end
+end)
+
+-- ==== CLEANUP KHI THOÁT ==== --
+LocalPlayer.CharacterRemoving:Connect(function()
+    running = false
+end)
+
+print("MARU template loaded. Keys: [MaruFF] toggle auto-farm, [G] toggle auto-collect")
